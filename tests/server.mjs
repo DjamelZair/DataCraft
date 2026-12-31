@@ -1,0 +1,5 @@
+import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
+const root=process.env.APP_DIR||path.join(path.dirname(fileURLToPath(import.meta.url)),'..','DataCraft_Academy');
+const types={'.js':'text/javascript','.html':'text/html','.css':'text/css','.wasm':'application/wasm','.json':'application/json','.png':'image/png'};
+export const serve=(port=0)=>new Promise(ok=>{const s=http.createServer((q,r)=>{const f=path.join(root,path.normalize(decodeURIComponent(new URL(q.url,'http://x').pathname)).replace(/\/$/,'/index.html'));if(!f.startsWith(root)||!fs.existsSync(f)){r.writeHead(404);return r.end()}r.writeHead(200,{'content-type':types[path.extname(f)]||'application/octet-stream'});fs.createReadStream(f).pipe(r)}).listen(port,'127.0.0.1',()=>ok({url:'http://127.0.0.1:'+s.address().port+'/',close:()=>s.close()}))});
+export async function launch(){const {chromium}=await import(process.env.PLAYWRIGHT||'playwright-core');return chromium.launch(process.env.CHROME?{executablePath:process.env.CHROME}:{})}

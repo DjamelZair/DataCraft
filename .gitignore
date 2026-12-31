@@ -1,0 +1,7 @@
+# Local backup of version 4
+DataCraft_Academy_v4_original/
+
+node_modules/
+.env*
+.DS_Store
+.claude/

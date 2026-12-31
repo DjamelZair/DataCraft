@@ -1,0 +1,21 @@
+// Unit tests for result grading. Run: node --test tests/grader.test.mjs
+import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';
+const G=createRequire(import.meta.url)('../DataCraft_Academy/grader.js');
+const set=(columns,...values)=>({columns,values});
+const run=(a,e,o)=>G.compare([a],e,o);
+const E=set(['id','n'],[1,10],[2,20],[3,null]);
+test('row order is ignored unless required',()=>{const a=set(['id','n'],[3,null],[1,10],[2,20]);assert.ok(run(a,E).ok);const r=run(a,E,{ordered:true});assert.equal(r.ok,false);assert.equal(r.diag.code,'order')});
+test('column names do not matter',()=>assert.ok(run(set(['x','y'],...E.values),E).ok));
+test('columns in another order are accepted with a note',()=>{const r=run(set(['n','id'],[10,1],[20,2],[null,3]),E);assert.ok(r.ok);assert.ok(r.note)});
+test('swapped values under the right names are rejected',()=>assert.equal(run(set(['id','n'],[10,1],[20,2],[null,3]),E).ok,false));
+test('duplicates count',()=>{const e=set(['a'],[1],[1],[2]);assert.equal(run(set(['a'],[1],[2]),e).diag.code,'collapsed');assert.equal(run(set(['a'],[1],[1],[1],[2]),e).diag.code,'duplicates');assert.ok(run(set(['a'],[1],[2],[1]),e).ok);assert.equal(run(set(['a'],[1],[2],[2]),e).ok,false)});
+test('NULL equals only NULL',()=>{for(const v of [0,'','NULL',false])assert.equal(run(set(['id','n'],[1,10],[2,20],[3,v]),E).ok,false,String(v));assert.ok(run(set(['id','n'],[1,10],[2,20],[3,undefined]),E).ok)});
+test('numbers and text stay different',()=>assert.equal(run(set(['a'],['5']),set(['a'],[5])).ok,false));
+test('floating point noise is accepted, real differences are not',()=>{const e=set(['a'],[.3],[1234567.89]);assert.ok(run(set(['a'],[.1+.2],[1234567.8900000001]),e).ok);assert.equal(run(set(['a'],[.31],[1234567.89]),e).ok,false);assert.equal(run(set(['a'],[.3],[1234567.88]),e).ok,false)});
+test('bigint, dates and midnight timestamps are normalised',()=>{assert.ok(run(set(['a','d'],[5n,'2026-01-01 00:00:00']),set(['a','d'],[5,'2026-01-01'])).ok);assert.equal(run(set(['d'],['2026-01-01 00:00:01']),set(['d'],['2026-01-01'])).ok,false)});
+test('empty results',()=>{const e=set(['a']);assert.ok(run(set(['a']),e).ok);assert.equal(run(set(['a'],[1]),e).diag.code,'extra');assert.match(run(set(['id','n']),E).diag.what,/no rows/)});
+test('no result, several results, wrong column count',()=>{assert.equal(G.compare([],E).diag.code,'none');assert.equal(G.compare([E,E],E).diag.code,'many');assert.equal(run(set(['id'],[1],[2],[3]),E).diag.code,'columns')});
+test('a single wrong column is named',()=>{const r=run(set(['id','n'],[1,10],[2,20.4],[3,null]),E);assert.equal(r.diag.code,'precision');assert.match(r.diag.what,/column 2 \(n\)/)});
+test('the first message does not reveal expected values',()=>{const r=run(set(['id','n'],[1,10]),E);assert.equal(r.diag.code,'missing');assert.doesNotMatch(r.diag.what,/20/)});
+test('checks before running',()=>{assert.equal(G.precheck('SELECT ___').code,'blank');assert.equal(G.precheck("SELECT '___'"),null);assert.equal(G.precheck('-- note\n;').code,'empty')});
+test('= NULL is spotted, SET x = NULL is not',()=>{assert.ok(G.lint('SELECT 1 WHERE a = NULL'));assert.equal(G.lint('UPDATE t SET a = NULL WHERE b IS NULL'),'');assert.equal(G.lint("SELECT '= NULL'"),'')});
