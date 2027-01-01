@@ -65,6 +65,10 @@ function hospital(seed,engine){
    labs.push([++lr,id,t,stamp(int(0,330),int(360,1200)),chance(.07)?null:Math.round(v*10)/10,{HBA1C:'mmol/mol',GLUC:mg?'mg/dL':'mmol/L',CREA:'umol/L',CRP:'mg/L'}[t],weighted([['Final',.86],['Corrected',.07],['Cancelled',.07]])]);
   }
  }
+ /* The most recent stays are still open, so questions about missing discharges have something to find. */
+ const last=new Map();adm.forEach(a=>last.set(a[1],a));[...last.values()].sort((a,b)=>a[3]<b[3]?1:-1).slice(0,11+seed).forEach(a=>{a[4]=null});
+ /* A few patients have only cancelled results, so the exception in the exam's DELETE question really occurs. */
+ const perPatient=new Map();labs.forEach(l=>perPatient.set(l[1],[...(perPatient.get(l[1])||[]),l]));[...perPatient.values()].filter(x=>x.length===2).slice(0,2+seed).forEach(x=>x.forEach(l=>{l[6]='Cancelled'}));
  for(let i=labs.length-1;i>0;i--){const j=int(0,i);[labs[i],labs[j]]=[labs[j],labs[i]]}
  let sql=`CREATE TABLE wards(ward_id INTEGER PRIMARY KEY, ward_name TEXT NOT NULL, specialty TEXT NOT NULL, beds INTEGER NOT NULL);
 CREATE TABLE patients(patient_id INTEGER PRIMARY KEY, birth_date DATE NOT NULL, sex TEXT NOT NULL, postcode_area TEXT, registered_on DATE NOT NULL);
@@ -97,17 +101,12 @@ CREATE TABLE batch_stats AS SELECT batch_id, device_id, COUNT(*) AS n, SUM(heart
 const bankExtra=`INSERT INTO Customers VALUES (7,'Casey',NULL,'High'),(8,'Morgan','NL','Low'),(9,'Casey','NL','Medium'),(10,'Lou','FR','Low');
 INSERT INTO Transactions VALUES (109,7,3000,'2026-11-10'),(110,2,900,'2026-11-11'),(111,8,700,'2026-11-12'),(112,9,700,'2026-11-12'),(113,9,1000,'2026-11-02');`;
 const datasets={
- bank:{name:'Starter bank',about:'Two small tables for first steps.',build:(seed,engine)=>(engine==='sqlite'?schemaSQL:schemaSQL.replace(/^PRAGMA[^;]*;/,''))+(seed===2?bankExtra:''),
-  tables:{Customers:['PK · CustomerID','Name','Country','Risk'],Transactions:['PK · TransactionID','FK · CustomerID','Amount','TxDate']},note:'Customers (1) ⟶ (many) Transactions · CustomerID connects the tables.'},
+ bank:{name:'Starter bank',about:'Two small tables for first steps.',build:(seed,engine)=>(engine==='sqlite'?schemaSQL:schemaSQL.replace(/^PRAGMA[^;]*;/,''))+(seed===2?bankExtra:''),note:'Customers (1) ⟶ (many) Transactions · CustomerID connects the tables.'},
  banking:{name:'Retail bank',about:'Clients, accounts, payments and KYC reviews.',build:banking,
-  tables:{clients:['PK · client_id','full_name','segment','country','onboarded_on','risk_rating (can be NULL)'],accounts:['PK · account_id','FK · client_id','account_type','opened_on','closed_on (NULL = open)'],payments:['PK · payment_id','FK · account_id','booked_at','amount (negative = outgoing)','channel','status','counterparty_country (can be NULL)'],kyc_reviews:['PK · review_id','FK · client_id','due_on','completed_on (NULL = open)','outcome']},
   note:'Segments: Retail, Business, Private. Payment status: Settled, Pending, Reversed. Channels: Card, Online, ATM, Branch. Account types: Current, Savings, Credit.'},
  hospital:{name:'Hospital',about:'Patients, admissions, diagnoses and lab results.',build:hospital,
-  tables:{wards:['PK · ward_id','ward_name','specialty','beds'],patients:['PK · patient_id','birth_date','sex','postcode_area (can be NULL)','registered_on'],admissions:['PK · admission_id','FK · patient_id','FK · ward_id','admitted_at','discharged_at (NULL = still admitted)','admission_type'],diagnoses:['PK/FK · admission_id','PK · seq','icd10_code','is_primary (1 or 0)'],lab_results:['PK · result_id','FK · patient_id','test_code','taken_at','value_num (can be NULL)','unit','status']},
-  extra:{postgres:{observations:['PK · observation_id','payload (JSONB)']}},
   note:'Admission types: Emergency, Planned, Transfer. Tests: HBA1C, GLUC, CREA, CRP. Result status: Final, Corrected, Cancelled.'},
  telemetry:{name:'Patient monitors',about:'200,000 sensor readings for analytical work.',engines:['duckdb'],build:telemetry,
-  tables:{readings:['reading_id','device_id','read_at','heart_rate','spo2 (can be NULL)','batch_id'],deliveries:['reading_id (can repeat)','device_id','read_at','heart_rate','delivery_no','received_at'],devices:['device_id','specialty','model'],calibrations:['device_id','calibrated_at','offset_bpm'],batch_stats:['batch_id','device_id','n','sum_hr','avg_hr']},
   note:'Simulated heart-rate and oxygen readings, one every 13 seconds across 40 devices.'}
 };
 if(typeof module!=='undefined'&&module.exports)module.exports={datasets,banking,hospital,telemetry};else root.Datasets=datasets;

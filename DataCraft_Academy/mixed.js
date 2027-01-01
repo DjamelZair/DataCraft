@@ -25,7 +25,9 @@ mx('duck-compare','analytics','telemetry','Return the device_id of devices whose
 /* Weak skills first, never two problems on the same skill, and new problems before old ones. */
 function pickMixed(engines){
  const pool=[...mixedPool,...all.filter(l=>l.answer&&!l.choices&&!Mastery.guided(l)&&state.done[l.id])].filter(x=>engines.includes(x.engine||'sqlite'));
- const order=shuffled(pool).sort((a,b)=>(!!state.work[a.id]?.solved-!!state.work[b.id]?.solved)||(Mastery.level(Mastery.skillOf(a))-Mastery.level(Mastery.skillOf(b))));
+ /* Skills you have practised come before skills you have not met yet. */
+ const rank=x=>Mastery.level(Mastery.skillOf(x))||9;
+ const order=shuffled(pool).sort((a,b)=>(!!state.work[a.id]?.solved-!!state.work[b.id]?.solved)||(rank(a)-rank(b)));
  const chosen=[],used=new Set();for(const x of order){if(chosen.length===5)break;if(!used.has(x.skill)){used.add(x.skill);chosen.push(x.id)}}
  return shuffled(chosen);
 }
