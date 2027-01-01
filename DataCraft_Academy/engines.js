@@ -6,12 +6,13 @@ const MAX=50000,ready={},snapshots={};
 const once=(k,f)=>ready[k]||(ready[k]=f().catch(e=>{delete ready[k];throw e}));
 const at=p=>new URL('./vendor/'+p,document.baseURI).href;
 
-async function sqlite(dataset,seed,sql,{write,verify}={}){
+/* Like db.exec, but a SELECT without rows still gives its (empty) result set. */
+function collect(db,text){const sets=[];for(const st of db.iterateStatements(text)){const columns=st.getColumnNames(),values=[];while(st.step()){if(columns.length)values.push(st.get());if(values.length>MAX)throw Error('Stopped after '+MAX+' rows. Check for a missing join condition or an endless recursion.')}if(columns.length)sets.push({columns,values})}return sets}
+async function sqlite(dataset,seed,sql,{write,verify,setup}={}){
  const SQL=await sqlPromise,k=dataset+seed;
  if(!snapshots[k]){const d=new SQL.Database();try{d.run(Datasets[dataset].build(seed,'sqlite'));snapshots[k]=d.export()}finally{d.close()}}
  const db=new SQL.Database(snapshots[k]);
- const collect=text=>{const sets=[];for(const st of db.iterateStatements(text)){const columns=st.getColumnNames(),values=[];while(st.step()){if(columns.length)values.push(st.get());if(values.length>MAX)throw Error('Stopped after '+MAX+' rows. Check for a missing join condition or an endless recursion.')}if(columns.length)sets.push({columns,values})}return sets};
- try{db.run('PRAGMA foreign_keys=ON');if(!write)db.run('PRAGMA query_only=ON');const sets=collect(sql);return verify?collect(verify):sets}finally{db.close()}
+ try{db.run('PRAGMA foreign_keys=ON');if(setup)db.run(setup);if(!write)db.run('PRAGMA query_only=ON');const sets=collect(db,sql);return verify?collect(db,verify):sets}finally{db.close()}
 }
 
 const pg=()=>once('pg',async()=>{const {PGlite}=await import(at('pglite/index.js'));const db=await PGlite.create();return {db,loaded:new Set()}});
@@ -72,5 +73,5 @@ async function grade(ex,sql){
   if(seed===2)return {sets:shown,ok:true,note:res.note};
  }
 }
-return {info,run,grade,isReady:e=>e==='sqlite'||!!ready[e==='postgres'?'pg':'duck']};
+return {info,run,grade,collect,isReady:e=>e==='sqlite'||!!ready[e==='postgres'?'pg':'duck']};
 })();

@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s), view=$('#view');
 const esc=x=>String(x??'NULL').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 for(const c of courses)c.lessons=c.lessons.map((l,i)=>Array.isArray(l)?{id:c.id+'-'+i,title:l[0],theory:l[1],task:l[2],choices:l[3],correct:+l[4],explain:l[5]}:{...l,id:c.id+'-'+i});
-integrateBuildLabs(courses);
+integrateBuildLabs(courses);integrateFoundations(courses);
 const all=courses.flatMap(c=>c.lessons);
 let state={done:{},review:{},last:null,days:[],exams:{},examDrafts:{}};
 try{state={...state,...JSON.parse(localStorage.getItem('datacraft-v1')||'{}')}}catch{}

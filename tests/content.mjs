@@ -1,6 +1,6 @@
 // Runs every reference answer in its real engine and checks that the grader is fair.
 // Run: node tests/content.mjs   (needs playwright-core and Chromium; see README)
-import {serve,launch} from './server.mjs';
+import {serve,launch} from './server.mjs';import {examEquivalent,examMistakes} from './alternatives.mjs';
 const site=await serve(),browser=await launch();let bad=0,total=0;
 const note=(ok,msg)=>{total++;if(!ok){bad++;console.log('FAIL',msg)}};
 /* Different but correct answers must pass; plausible mistakes must fail. */
@@ -36,20 +36,25 @@ const mistakes={
 'duck-10':['SELECT device_id,COUNT(*) FROM readings WHERE spo2<90 GROUP BY 1'],
 'mix-census':["SELECT w.ward_name,COUNT(*) FROM wards w JOIN admissions a USING(ward_id) WHERE admitted_at<='2026-06-15 12:00:00' AND (discharged_at>'2026-06-15 12:00:00' OR discharged_at IS NULL) GROUP BY 1"],
 'mix-overlap':["SELECT a.patient_id,a.admission_id,b.admission_id FROM admissions a JOIN admissions b ON a.patient_id=b.patient_id AND b.admission_id>a.admission_id WHERE a.admitted_at<b.discharged_at AND b.admitted_at<a.discharged_at"]};
+Object.assign(equivalent,examEquivalent);Object.assign(mistakes,examMistakes);const showCounts=process.argv.includes('--counts');
 await Promise.all(['sqlite','postgres','duckdb'].map(async engine=>{
  const page=await browser.newPage();page.on('pageerror',e=>note(false,engine+' page error '+e));await page.goto(site.url);
  const res=await page.evaluate(async({engine,equivalent,mistakes})=>{
-  const out=[],add=(ok,m)=>out.push([!!ok,m]);
+  const out=[],counts=[],add=(ok,m)=>out.push([!!ok,m]);
   const items=[...all.filter(l=>l.answer),...mixedPool,...Object.entries(exams).flatMap(([k,e])=>e.questions.map((q,i)=>({...q,id:'exam:'+k+':'+i})).filter(q=>q.answer))].filter(x=>(x.engine||'sqlite')===engine);
   const safe=async(x,sql)=>{try{return await Engines.grade(x,sql)}catch(e){return {ok:false,error:e.message}}};
   for(const x of items){
    if(x.checks){const SQL=await sqlPromise;try{const r=executeBuild(SQL,x,x.answer);add(r.passed,x.id+' reference: '+r.validations.filter(v=>!v.ok).map(v=>v.label))}catch(e){add(false,x.id+' '+e.message)}
-    let noop=true;try{noop=executeBuild(SQL,x,'SELECT 1;').passed}catch{}add(!noop,x.id+' passes without work');continue}
+    let noop=true;try{noop=executeBuild(SQL,x,'SELECT 1;').passed}catch{}add(!noop,x.id+' passes without work');
+    for(const [list,want] of [[equivalent,true],[mistakes,false]])for(const s of list[x.id]||[])try{const r=executeBuild(SQL,x,s);add(r.passed===want,x.id+(want?' rejects an equivalent design: ':' accepts a faulty design: ')+r.validations.filter(v=>!v.ok).map(v=>v.label)+' '+s.slice(0,60))}catch(e){add(false,x.id+' alternative does not run: '+e.message)}continue}
    const g=await safe(x,x.answer);add(g.ok,x.id+' reference rejected: '+(g.error||g.diag?.what));if(!g.ok)continue;
    const opt={write:!!x.verify,verify:x.verify},sets=[];for(const seed of [1,2])sets.push((await Engines.run(engine,x.dataset||'bank',seed,x.answer,opt))[0]);
    add(sets.every(s=>s.values.length),x.id+' has an empty result: '+sets.map(s=>s.values.length));
    add(JSON.stringify(sets[0].values)!==JSON.stringify(sets[1].values),x.id+' same result on both datasets, so it can be hard-coded');
    add(x.verify||sets[0].values.length<=1500,x.id+' returns '+sets[0].values.length+' rows');
+   /* A column that is 0 or NULL in every visible row tells the learner nothing. */
+   if(!x.verify)for(const s of sets)s.columns.forEach((c,i)=>add(s.values.some(v=>v[i]!==null&&v[i]!==0),x.id+' column '+c+' is empty or 0 everywhere'));
+   counts.push(x.id+' '+sets.map(s=>s.values.length).join('/'));
    if(x.ordered)add(!(await safe(x,x.answer.replace(/\s*ORDER BY(?![\s\S]*ORDER BY)[\s\S]*$/i,';'))).ok||/GROUP BY/i.test(x.answer),x.id+' accepts a missing ORDER BY');
    else if(!x.verify){const r=await safe(x,'SELECT * FROM ('+x.answer.replace(/;\s*$/,'')+') AS q ORDER BY 1 DESC');add(r.ok,x.id+' rejects another row order: '+(r.error||r.diag?.what))}
    if(x.verify)add(!(await safe(x,'SELECT 1;')).ok,x.id+' passes without a change');
@@ -57,7 +62,7 @@ await Promise.all(['sqlite','postgres','duckdb'].map(async engine=>{
    for(const s of mistakes[x.id]||[]){const r=await safe(x,s);add(!r.ok,x.id+' accepts a mistake: '+s.slice(0,80));add(!r.error,x.id+' mistake does not run: '+r.error)}
   }
   if(engine==='sqlite'){
-   const ids=new Set(items.map(x=>x.id));for(const k of [...Object.keys(equivalent),...Object.keys(mistakes)])if(!/^(pg|duck)-/.test(k))add(ids.has(k),'unknown test id '+k);
+   const ids=new Set(items.map(x=>x.id));for(const k of [...Object.keys(equivalent),...Object.keys(mistakes)])if(!/^(exam:)?(pg|duck)[-:]/.test(k))add(ids.has(k),'unknown test id '+k);
    for(const [k,e] of Object.entries(exams)){add(e.slots.flat().length===new Set(e.slots.flat()).size&&e.slots.flat().length===e.questions.length,k+' exam slots do not cover every question once');add(e.slots.every(s=>s.length>1),k+' slot without alternative');add(e.slots.some(s=>practical(e.questions[s[0]])),k+' exam without practical')}
    for(const c of courses)add(exams[c.id],c.id+' has no exam');
    const q=all.filter(l=>l.choices);for(const l of q){add(quizHints[l.id],l.id+' has no hint');add(l.choices.every((_,i)=>i===l.correct?!optionNotes[l.id]?.[i]:optionNotes[l.id]?.[i]),l.id+' option notes do not match')}
@@ -67,8 +72,9 @@ await Promise.all(['sqlite','postgres','duckdb'].map(async engine=>{
    const longest=(o,c)=>o.every((x,i)=>i===c||x.length<o[c].length),lq=q.filter(l=>longest(l.choices,l.correct)).length,eq=Object.values(exams).flatMap(e=>e.questions).filter(x=>x.options&&!x.multi),le=eq.filter(x=>longest(x.options,x.correct[0])).length;
    add(lq/q.length<=.4,'longest option right in '+lq+'/'+q.length+' quizzes');add(le/eq.length<=.4,'longest option right in '+le+'/'+eq.length+' exam questions');out.info='longest correct: quizzes '+lq+'/'+q.length+', exams '+le+'/'+eq.length+'; lessons '+all.length+', mixed '+mixedPool.length+', exam questions '+Object.values(exams).flatMap(e=>e.questions).length;
   }
-  return {out,info:out.info,n:items.length};
+  for(const x of items)if(/^exam/.test(x.id))add(equivalent[x.id],x.id+' has no alternative solution in the tests');
+  return {out,counts,info:out.info,n:items.length};
  },{engine,equivalent,mistakes});
- res.out.forEach(r=>note(...r));console.log(engine,res.n,'exercises',res.info||'');
+ res.out.forEach(r=>note(...r));if(showCounts)console.log(res.counts.join(' · '));console.log(engine,res.n,'exercises',res.info||'');
 }));
 await browser.close();site.close();console.log(bad?bad+' of '+total+' checks failed':'All '+total+' checks passed');process.exit(bad?1:0);
