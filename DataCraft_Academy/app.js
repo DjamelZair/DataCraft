@@ -3,19 +3,58 @@ const esc=x=>String(x??'NULL').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>
 for(const c of courses)c.lessons=c.lessons.map((l,i)=>Array.isArray(l)?{id:c.id+'-'+i,title:l[0],theory:l[1],task:l[2],choices:l[3],correct:+l[4],explain:l[5]}:{...l,id:c.id+'-'+i});
 integrateBuildLabs(courses);integrateFoundations(courses);
 const all=courses.flatMap(c=>c.lessons);
-let state={done:{},review:{},last:null,days:[],exams:{},examDrafts:{}};
-try{state={...state,...JSON.parse(localStorage.getItem('datacraft-v1')||'{}')}}catch{}
+let state,savedText=null;
+/* Makes sure every part of the progress exists, also when an older version saved it. */
+function wholeState(x){
+ const s=Object.assign({done:{},review:{},last:null,days:[],exams:{},examDrafts:{}},x);
+ for(const k of ['done','review','exams','examDrafts','work','skills','drafts','draftAt','reviewStep','examSeen'])s[k]=s[k]&&typeof s[k]==='object'&&!Array.isArray(s[k])?s[k]:{};
+ if(!Array.isArray(s.days))s.days=[];return s;
+}
+const readSaved=()=>{try{return localStorage.getItem('datacraft-v1')}catch{return null}};
+/* Returns null for text that is not progress. That text is kept under another name, never overwritten. */
+function parseSaved(raw){
+ try{const x=JSON.parse(raw);if(!x||typeof x!=='object'||Array.isArray(x))throw Error();return wholeState(x)}
+ catch{try{if(!Object.keys(localStorage).some(k=>k.startsWith('datacraft-v1-unreadable-')&&localStorage.getItem(k)===raw))localStorage.setItem('datacraft-v1-unreadable-'+Date.now(),raw)}catch{}return null}
+}
+savedText=readSaved();state=(savedText&&parseSaved(savedText))||wholeState({});
+/* A copy of what was saved before this opening changes anything: one per day, and one per new app version. */
+const startText=savedText;
+(async()=>{const B=Progress.Backups;let before=null;try{before=localStorage.getItem('datacraft-app')}catch{}
+ if(startText){const day=new Date().toLocaleDateString('en-CA');if(before!==APP.build)await B.add('update',APP.build||'dev',startText,'Before version '+APP.version);await B.add('day',day,startText,'Daily backup')}
+ try{localStorage.setItem('datacraft-app',APP.build)}catch{}
+})().catch(()=>{});
+let saveFailed=false;
+function write(){try{const s=JSON.stringify(state);localStorage.setItem('datacraft-v1',s);savedText=s;saveFailed=false}catch{saveFailed=true}$('#save-warning').hidden=!saveFailed}
+/* Combines this window with what another window saved. Returns whether this window knew something the other did not. */
+function takeOver(now){
+ const theirs=parseSaved(now);if(!theirs)return true;
+ let base;try{base=wholeState(JSON.parse(savedText||'{}'))}catch{}
+ const all=Progress.merge(state,theirs,base).state;Progress.become(state,all);savedText=now;return !Progress.same(all,theirs);
+}
+function save(){const now=readSaved();if(now&&now!==savedText)takeOver(now);write()}
+const examShown=d=>d&&[d.started,d.order,d.answers?.[d.order?.[examPlace.at]]];
+/* Another window of the app saved something. The screen is only drawn again if what it shows has changed. */
+function syncWindows(){
+ const now=readSaved();if(!now||now===savedText)return;
+ const [r,id]=(location.hash.slice(1)||'home').split('/'),shown=()=>JSON.stringify(r==='exam'?examShown(state.examDrafts[id]):r==='lesson'?state.drafts[id]:r==='mixed'?state.mixed:r==='lab'?state.lab:r==='review'?0:state);
+ const was=shown();if(takeOver(now))write();const is=shown();updateHead();
+ if(is===was||$('#import-box')?.innerHTML)return;
+ if(r==='exam'){if(!was)return;/* this window shows a result */if(!is){navigate('course/'+id);return}/* submitted in the other window */}
+ render();
+}
+window.addEventListener('storage',e=>{if(e.key==='datacraft-v1')syncWindows()});document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncWindows()});window.addEventListener('pageshow',syncWindows);
 let sqlPromise=initSqlJs({locateFile:f=>new URL(f,location.href).href});sqlPromise.catch(()=>{});
-for(const k of ['work','skills','drafts','reviewStep','examSeen'])state[k]=state[k]&&typeof state[k]==='object'?state[k]:{};
-function save(){try{localStorage.setItem('datacraft-v1',JSON.stringify(state))}catch{}}
+/* Unfinished SQL of one exercise. The time decides which copy is newer; it stays when the draft is gone. */
+function setDraft(key,value){if(value===undefined)delete state.drafts[key];else state.drafts[key]=value;state.draftAt[key]=Date.now()}
+/* Asks the browser not to clear the progress when the device runs out of space. */
+let askedToKeep=false;function keepStorage(){if(askedToKeep)return;askedToKeep=true;navigator.storage?.persist?.().catch(()=>{})}
 const DAY_MS=86400000,intervals=[1,3,7,16,35,70];
 function studied(){const d=new Date().toLocaleDateString('en-CA');if(!state.days.includes(d))state.days.push(d)}
-function complete(l){if(!state.done[l.id]){state.done[l.id]=Date.now();state.review[l.id]=state.review[l.id]||Date.now()+DAY_MS}studied();state.last=l.id;save();updateHead()}
+function complete(l){keepStorage();if(!state.done[l.id]){state.done[l.id]=Date.now();state.review[l.id]=state.review[l.id]||Date.now()+DAY_MS}studied();state.last=l.id;save();updateHead()}
 const dueLessons=()=>all.filter(l=>state.done[l.id]&&(!state.review[l.id]||state.review[l.id]<=Date.now()));
 function updateHead(){$('#xp').textContent=Object.keys(state.done).length*20+' XP';const n=dueLessons().length;document.querySelectorAll('[data-nav="review"]').forEach(b=>{let s=b.querySelector('.badge');if(!s){s=document.createElement('span');s.className='badge';b.append(s)}s.textContent=n;s.hidden=!n;s.setAttribute('aria-label',n+' due')})}
 function navigate(r){location.hash=r}
 function progress(c){return c.lessons.filter(l=>state.done[l.id]).length}
-state.exams=state.exams||{};state.examDrafts=state.examDrafts||{};
 const bar=(n,t)=>'<div class="bar"><span style="width:'+Math.round(n/t*100)+'%"></span></div>';
 function schema(){return datasetSchema('bank')}
 function home(){const due=dueLessons().length;let ready=courses.find(c=>progress(c)===c.lessons.length&&!state.exams[c.id]?.passed);let next=all.find(l=>!state.done[l.id])||all[0];view.innerHTML='<section class="hero"><div><div class="eyebrow">Your personal study plan</div><h1>Build real data skills.</h1><p>Learn a concept, put it into practice, and remember it. Made for your next data specialist role.</p><button class="btn primary" id="continue">'+(ready?'Take '+ready.name+' exam':Object.keys(state.done).length?'Continue learning':'Start learning')+'</button>'+(due?' <button class="btn secondary" id="due">Review '+due+' due</button>':'')+'</div><div class="hero-art" aria-hidden="true">'+Array(9).fill('<span></span>').join('')+'</div></section><div class="sectionhead"><h2>Learning paths</h2><span class="muted">'+all.length+' lessons</span></div>'+(progress(courses.find(c=>c.id==='sqlpro'))?'':'<p class="muted start-here">Already comfortable with the basics? Start with <a href="#course/sqlpro">Independent SQL</a>, or take any course exam first to find your gaps.</p>')+'<div class="cards">'+courses.map(c=>'<button class="course" data-course="'+c.id+'"><div class="course-top"><span class="tile" style="background:'+c.color+'">'+c.icon+'</span><div><div class="tag">'+c.label+'</div><h3>'+c.name+'</h3></div></div><p>'+c.subtitle+'</p>'+bar(progress(c),c.lessons.length)+'<div class="meta"><span>'+progress(c)+' of '+c.lessons.length+' complete</span><span>'+Math.round(progress(c)/c.lessons.length*100)+'%</span></div><div class="exam-mini">'+(state.exams[c.id]?.passed?'✓ Exam passed · '+state.exams[c.id].best+'%':progress(c)===c.lessons.length?'Exam ready':'Includes course exam')+'</div></button>').join('')+'</div>';if(due)$('#due').onclick=()=>navigate('review');$('#continue').onclick=()=>navigate(ready?'exam/'+ready.id:'lesson/'+next.id);document.querySelectorAll('[data-course]').forEach(x=>x.onclick=()=>navigate('course/'+x.dataset.course))}
@@ -69,6 +108,17 @@ function review(){
 function skillPanel(){
  return '<section class="panel"><h2>Skills</h2><p class="muted" style="margin-top:6px">XP shows what you completed. This shows what you can do without help. Concept quizzes do not count as skill evidence.</p><div class="skills">'+Object.entries(Mastery.skills).map(([s,name])=>{const k=state.skills[s]||{independent:[],hints:0,newTried:0,newPassed:0},n=Mastery.level(s);return '<div class="skill"><div class="meta"><strong>'+esc(name)+'</strong><span class="level l'+n+'">'+Mastery.levels[n]+'</span></div>'+bar(n,3)+'<p class="muted">'+k.independent.length+' solved alone · '+k.hints+' with hints · '+k.newPassed+' of '+k.newTried+' unfamiliar problems solved alone'+'</p><p class="notice">Next: '+Mastery.nextStep(s)+'</p></div>'}).join('')+'</div></section>';
 }
+function readExamDraft(key,d){
+ const qs=Object.hasOwn(exams,key)&&exams[key].questions;if(!qs||!d||!Array.isArray(d.order)||!d.order.length||new Set(d.order).size!==d.order.length||!d.order.every(i=>Number.isInteger(i)&&qs[i]))return null;
+ const past=v=>Number.isFinite(v)&&v>0?Math.min(v,Date.now()):0,out={order:d.order,options:{},answers:{},at:Number.isInteger(d.at)?d.at:0,started:Number.isFinite(d.started)?d.started:Date.now(),...(past(d.saved)?{saved:past(d.saved)}:{})};
+ for(const i of d.order){
+  const n=qs[i].options?.length,o=d.options?.[i],a=d.answers?.[i];
+  if(n){if(!Array.isArray(o)||o.length!==n||new Set(o).size!==n||!o.every(j=>Number.isInteger(j)&&j>=0&&j<n))return null;out.options[i]=o;if(Array.isArray(a)&&a.every(j=>o.includes(j)))out.answers[i]=a}
+  else if(typeof a==='string'&&a.length<20000)out.answers[i]=a;
+ }
+ const when=Object.fromEntries(d.order.filter(i=>past(d.when?.[i])).map(i=>[i,past(d.when[i])]));if(Object.keys(when).length)out.when=when;
+ return out;
+}
 /* Imported files are untrusted: keep only known ids and plain, bounded values. */
 function readProgress(x){
  if(!x||!x.done||typeof x.done!=='object'||Array.isArray(x.done))throw Error('This is not a DataCraft progress file.');
@@ -79,13 +129,14 @@ function readProgress(x){
   reviewStep:Object.fromEntries(Object.entries(pickNumbers(x.reviewStep)).map(([k,v])=>[k,Math.min(intervals.length-1,Math.max(0,Math.floor(v)))])),
   days:Array.isArray(x.days)?[...new Set(x.days.filter(date))]:[],
   exams:Object.fromEntries(Object.entries(x.exams||{}).filter(([k,v])=>courses.some(c=>c.id===k)&&v&&Number.isFinite(v.best)).map(([k,v])=>[k,{best:Math.min(100,Math.max(0,v.best)),passed:v.best>=80,history:Array.isArray(v.history)?v.history.filter(z=>z&&Number.isFinite(z.score)&&typeof z.date==='string').slice(0,20):[]}])),
-  examDrafts:{},examSeen:Object.fromEntries(Object.entries(x.examSeen||{}).filter(([k,v])=>courses.some(c=>c.id===k)&&v&&typeof v==='object').map(([k,v])=>[k,Object.fromEntries(Object.entries(v).filter(([i,n])=>/^\d+$/.test(i)&&Number.isFinite(n)))])),
+  examDrafts:Object.fromEntries(Object.entries(x.examDrafts||{}).map(([k,d])=>[k,readExamDraft(k,d)]).filter(([,d])=>d)),examSeen:Object.fromEntries(Object.entries(x.examSeen||{}).filter(([k,v])=>courses.some(c=>c.id===k)&&v&&typeof v==='object').map(([k,v])=>[k,Object.fromEntries(Object.entries(v).filter(([i,n])=>/^\d+$/.test(i)&&Number.isFinite(n)))])),
   work:Object.fromEntries(Object.entries(x.work||{}).filter(([k,v])=>id(k)&&v&&typeof v==='object').map(([k,v])=>[k,{tries:num(v.tries),fails:num(v.fails),help:num(v.help),solved:num(v.solved),alone:v.alone===true,...(date(v.solution)?{solution:v.solution}:{})}])),
   skills:Object.fromEntries(Object.entries(x.skills||{}).filter(([k,v])=>Object.hasOwn(Mastery.skills,k)&&v&&typeof v==='object').map(([k,v])=>[k,{practised:num(v.practised),independent:Array.isArray(v.independent)?[...new Set(v.independent.filter(i=>typeof i==='string'&&id(i)))]:[],hints:num(v.hints),newTried:num(v.newTried),newPassed:num(v.newPassed),days:Array.isArray(v.days)?v.days.filter(date):[]}])),
+  draftAt:Object.fromEntries(Object.entries(x.draftAt||{}).filter(([k,v])=>id(k)&&num(v)).map(([k,v])=>[k,Math.min(v,Date.now())])),
   drafts:Object.fromEntries(Object.entries(x.drafts||{}).filter(([k,v])=>id(k)&&typeof v==='string'&&v.length<20000))};
 }
-function progressPage(){const count=Object.keys(state.done).length;view.innerHTML='<h1>My progress</h1><div class="stats"><div class="stat"><strong>'+count+'</strong><span class="muted">Lessons completed</span></div><div class="stat"><strong>'+count*20+'</strong><span class="muted">XP earned</span></div><div class="stat"><strong>'+state.days.length+'</strong><span class="muted">Study days</span></div></div><div class="panel"><h2>Course progress</h2>'+courses.map(c=>'<div style="margin-top:20px"><div class="meta"><strong>'+c.name+'</strong><span>'+progress(c)+' / '+c.lessons.length+'</span></div>'+bar(progress(c),c.lessons.length)+'</div>').join('')+'</div>'+skillPanel()+examProgress()+'<p class="notice">Progress is stored locally in this browser, not synced between devices.</p><button class="btn secondary" id="export">Export progress</button> <button class="btn secondary" id="import">Import progress</button><input id="file" type="file" accept=".json,application/json" hidden><div id="import-box" role="status"></div>';$('#export').onclick=()=>{const a=document.createElement('a');const u=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.href=u;a.download='datacraft-progress.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};$('#import').onclick=()=>$('#file').click();$('#file').onchange=async e=>{const box=$('#import-box');try{const next=readProgress(JSON.parse(await e.target.files[0].text())),n=Object.keys(next.done).length;box.innerHTML='<div class="task"><strong>Replace your progress on this device?</strong><p>You have '+count+' completed lessons here. The file has '+n+'. This cannot be undone, so export first if you are unsure.</p><div class="actionbar"><button class="btn secondary" id="import-no">Keep current progress</button><button class="btn primary" id="import-yes">Replace with file</button></div></div>';$('#import-no').onclick=()=>progressPage();$('#import-yes').onclick=()=>{state={...state,mixed:null,...next};save();updateHead();progressPage()};$('#import-no').focus()}catch(x){box.innerHTML='<div class="feedback">Could not import this file: '+esc(x.message)+'</div>'}e.target.value=''}}
+function progressPage(){const count=Object.keys(state.done).length;view.innerHTML='<h1>My progress</h1><div class="stats"><div class="stat"><strong>'+count+'</strong><span class="muted">Lessons completed</span></div><div class="stat"><strong>'+count*20+'</strong><span class="muted">XP earned</span></div><div class="stat"><strong>'+state.days.length+'</strong><span class="muted">Study days</span></div></div><div class="panel"><h2>Course progress</h2>'+courses.map(c=>'<div style="margin-top:20px"><div class="meta"><strong>'+c.name+'</strong><span>'+progress(c)+' / '+c.lessons.length+'</span></div>'+bar(progress(c),c.lessons.length)+'</div>').join('')+'</div>'+skillPanel()+examProgress()+savedPanel();bindSaved()}
 let opened=false;
-function render(){const [r,id]=(location.hash.slice(1)||'home').split('/');document.querySelectorAll('[data-nav]').forEach(b=>{const on=b.dataset.nav===(['course','lesson','exam'].includes(r)?'home':r);b.classList.toggle('active',on);on?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current')});$('#breadcrumb').textContent=({home:'Learning path',review:'Review cards',progress:'My progress',lab:'SQL playground',mixed:'Mixed practice',course:'Learning path',lesson:'Lesson',exam:'Course exam'})[r]||'Learning path';updateHead();window.scrollTo(0,0);if(r==='exam'){let c=courses.find(c=>c.id===id);c?examPage(c):home()}else if(r==='course'){let c=courses.find(c=>c.id===id);c?course(c):home()}else if(r==='lesson'){let c=courses.find(c=>c.lessons.some(l=>l.id===id));if(!c){home();return}let l=c.lessons.find(l=>l.id===id);l.kind==='build'?buildLesson(c,l):l.answer?sqlLesson(c,l):quiz(c,l)}else if(r==='review')review();else if(r==='progress')progressPage();else if(r==='lab')playground();else if(r==='mixed')mixedPage();else home();if(opened){const h=view.querySelector('h1');if(h){h.tabIndex=-1;h.focus({preventScroll:true})}}opened=true}
+function render(){const [r,id]=(location.hash.slice(1)||'home').split('/');document.querySelectorAll('[data-nav]').forEach(b=>{const on=b.dataset.nav===(['course','lesson','exam'].includes(r)?'home':r);b.classList.toggle('active',on);on?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current')});$('#breadcrumb').textContent=({home:'Learning path',review:'Review cards',progress:'My progress',lab:'SQL playground',mixed:'Mixed practice',course:'Learning path',lesson:'Lesson',exam:'Course exam'})[r]||'Learning path';updateHead();window.scrollTo(0,0);if(r==='exam'){let c=courses.find(c=>c.id===id);c?examPage(c):home()}else if(r==='course'){let c=courses.find(c=>c.id===id);c?course(c):home()}else if(r==='lesson'){let c=courses.find(c=>c.lessons.some(l=>l.id===id));if(!c){home();return}let l=c.lessons.find(l=>l.id===id);l.kind==='build'?buildLesson(c,l):l.answer?sqlLesson(c,l):quiz(c,l)}else if(r==='review')review();else if(r==='progress')progressPage();else if(r==='lab')playground();else if(r==='mixed')mixedPage();else{home();offerRecovery().catch(()=>{})}if(opened){const h=view.querySelector('h1');if(h){h.tabIndex=-1;h.focus({preventScroll:true})}}opened=true}
 document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>navigate(b.dataset.nav));window.addEventListener('hashchange',render);render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});

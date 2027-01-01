@@ -70,7 +70,7 @@ function buildWorkspace(body,l,opts={}){
    if(grade){
     const checks=data.validations.map(t=>'<div class="lab-check '+(t.ok?'pass':'fail')+'">'+(t.ok?'✓ ':'× Not yet: ')+esc(t.label)+'</div>').join('');
     tries++;const r=Mastery.attempt(l,data.passed,{unfamiliar:opts.unfamiliar});
-    if(data.passed){delete state.drafts[key];save();ladder.done();feedback(true,'<strong>All checks passed!</strong>'+(r.alone?' You solved it without help.':'')+checks);opts.onPass?.({alone:r.alone})}
+    if(data.passed){setDraft(key);save();ladder.done();feedback(true,'<strong>All checks passed!</strong>'+(r.alone?' You solved it without help.':'')+checks);opts.onPass?.({alone:r.alone})}
     else {feedback(false,'<strong>Some checks did not pass.</strong> Lines marked “Not yet” are rules your database does not enforce or meet.'+checks);ladder.draw();opts.onFail?.()}
    }
   }catch(e){if(document.contains(body)){tries++;$('#build-results').innerHTML=errorHTML(e.message);showTab('result');feedback(false,'<strong>Your SQL did not run.</strong> The message is under Output.');ladder.draw()}}

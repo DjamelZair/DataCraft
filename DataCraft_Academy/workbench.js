@@ -18,9 +18,9 @@ const keysNote='<p class="notice keys">Ctrl+Enter runs · Ctrl+Shift+Enter check
 /* Saves unfinished SQL, and makes Reset reversible. */
 function keepDraft(ed,button,key,starter){
  let undo=null;const label=button.textContent;
- ed.onInput(()=>{undo=null;button.textContent=label;state.drafts[key]=ed.value;save()});
+ ed.onInput(()=>{undo=null;button.textContent=label;setDraft(key,ed.value);save()});
  return ()=>{if(undo!==null){ed.value=undo;undo=null;button.textContent=label}else{undo=ed.value;ed.value=starter;button.textContent='Undo reset'}
-  if(ed.value===starter)delete state.drafts[key];else state.drafts[key]=ed.value;save();ed.focus()};
+  setDraft(key,ed.value===starter?undefined:ed.value);save();ed.focus()};
 }
 const draftOr=(key,starter)=>typeof state.drafts[key]==='string'?state.drafts[key]:starter;
 /* Hints go from a nudge to a near-answer. The solution comes last, and only after a real attempt. */
@@ -80,7 +80,7 @@ function workbench(host,ex,opts={}){
    result.innerHTML=outputHTML(g.sets,source.value,src);tries++;
    const r=Mastery.attempt(ex,g.ok,{unfamiliar:opts.unfamiliar});
    if(g.ok){
-    delete state.drafts[key];save();ladder.done();
+    setDraft(key);save();ladder.done();
     feedback(true,'<strong>Correct!</strong> Your result is right on the visible data and on a second, hidden dataset.'+(r.alone?' You solved it without help.':'')+(g.note?'<p>'+esc(g.note)+'</p>':'')+(ex.why?'<p>'+esc(ex.why)+'</p>':''));
     opts.onPass?.({alone:r.alone});
    }else{const tip=Grader.lint(source.value);showDiagnosis(ex,tip?{...g.diag,where:g.diag.where+' '+tip}:g.diag);ladder.draw();opts.onFail?.()}
