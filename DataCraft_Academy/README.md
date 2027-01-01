@@ -1,4 +1,4 @@
-# DataCraft Academy — portable source (version 6)
+# DataCraft Academy — portable source (version 7)
 
 A learning app in plain HTML, CSS and JavaScript. There is no build step and nothing to install.
 
@@ -12,7 +12,18 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 Then open http://localhost:8000/. Opening index.html directly does not work, because the databases and offline support need a web server. For your own deployment, serve these files over HTTPS.
 
-Progress is stored in the browser and is not in this folder. Version 6 reads progress from versions 4 and 5. Progress belongs to one address, so use the same host and port as before, or export and import it on the My progress page.
+Progress is stored in the browser and is not in this folder. Version 7 reads progress from versions 4, 5 and 6. Progress belongs to one address, so use the same host and port as before, or export and import it on the My progress page.
+
+## Progress, backups and devices
+
+| | What it does | What it does not do |
+|---|---|---|
+| Saved progress (`localStorage`) | Survives closing the app, restarts and updates | Belongs to one browser and one address; gone when site data is cleared |
+| Automatic backups (IndexedDB, same browser) | Bring back earlier progress after a mistake or damage: 14 days, 5 updates, 10 imports or restores | Do not survive clearing site data or losing the device |
+| Exported file | Survives both; can be added to the progress on another device | Only as new as the last export |
+| Synchronisation between devices | Not built in | |
+
+`progress.js` combines two copies of progress, for open windows and imports. Finished lessons, study days, exam attempts and skill evidence are added together. For unfinished SQL and exam answers the latest change wins. An import can also replace everything; `epoch` then tells other windows that this was on purpose. New fields in the progress need a rule in `merge()` only if the latest value is not good enough, and a check in `readProgress()` in `app.js`.
 
 ## Databases
 
@@ -40,7 +51,13 @@ All of them run inside the browser. After first use they also work offline. `ven
 | `datasets.js` | Generated datasets; seed 2 is the hidden data used for checking |
 | `engines.js`, `grader.js` | Running SQL, and comparing and explaining results |
 | `mastery.js` | Skill evidence, separate from XP |
+| `progress.js`, `saved.js` | Combining progress and backups; the saved progress panel on My progress |
+| `version.js` | Version number shown on My progress |
 | `workbench.js`, `build-engine.js`, `app.js` | Lesson pages, workshops, navigation |
+
+## Publishing a change
+
+For a release, raise the number in `version.js`. After changing any app file, run `node tests/update.mjs --write` from the project folder. It sets the build in `version.js` and the version in `sw.js`, which tells installed apps that there is an update. They download it in the background and use it from the next opening. Without this step they keep the old version.
 
 ## Adding an exercise
 
